@@ -14,20 +14,8 @@ public class LogManager : ModuleRules
 				"CoreUObject",
 				"Engine",
 				"Projects",
-				"LibLogManager",
 				"Json",
 				"JsonUtilities"
 			});
-
-/*		if (Target.Platform == UnrealTargetPlatform.Win64)
-		{
-			RuntimeDependencies.Add("$(PluginDir)/Source/ThirdParty/LibLogManager/Windows/liblogmanager.dll");
-		}
-		else*/
-		if (Target.Platform == UnrealTargetPlatform.Android)
-		{
-			// IMPORTANT : staging dans l’APK
-			AdditionalPropertiesForReceipt.Add("AndroidPlugin", Path.Combine(ModuleDirectory, "LogManager_APL.xml"));
-		}
 	}
 }	

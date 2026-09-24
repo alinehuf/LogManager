@@ -34,7 +34,6 @@
 // =============================================================================
 
 #include "LogManagerModule.h"
-#include "LibLogManager.h"
 #include "Modules/ModuleManager.h"
 #include "Interfaces/IPluginManager.h"
 #include "HAL/PlatformProcess.h"
@@ -69,6 +68,9 @@ void FLogManagerModule::StartupModule()
 		// Create the full directory tree if it doesn't exist yet
 		platformFile.CreateDirectoryTree(*baseDirectory);
 	}
+	// Initialize the LogManager instance
+	logManager = MakeUnique<LogManager>();
+	logManager->Init(LogManagerConstants::GetBufferConfig());
 }
 
 void FLogManagerModule::ShutdownModule()
@@ -76,14 +78,16 @@ void FLogManagerModule::ShutdownModule()
 	// This function may be called during shutdown to clean up your module.
 	// For modules that support dynamic reloading,
 	// we call this function before unloading the module.
-	logManager->RequestShutdown();
+	if (!logManager->RequestShutdown()) {
+		UE_LOG(LogManagerMsg, Error, TEXT("FLogManagerModule: error while requesting shutdown"));
+	}
 	while(!logManager->IsShutdownFinished()) {
 		FPlatformProcess::Sleep(0.1f);
 	}
 }
 
-void FLogManagerModule::RequestShutdown() {
-	logManager->RequestShutdown();
+bool FLogManagerModule::RequestShutdown() {
+	return logManager->RequestShutdown();
 }
 bool FLogManagerModule::IsShutdownFinished() const {
 	return logManager->IsShutdownFinished();
@@ -152,6 +156,7 @@ bool FLogManagerModule::OpenNewJSonFile(FString& filepath)
 		UE_LOG(LogManagerMsg, Error, TEXT("FLogManagerModule: Fail to open %s for writing"), *filepath);
 		return false;
 	}
+	//UE_LOG(LogManagerMsg, Warning, TEXT("open %s for writing logs"), *filepath);
 	return true;
 }
 
@@ -161,12 +166,12 @@ bool FLogManagerModule::CloseJSonFile()
 		UE_LOG(LogManagerMsg, Error, TEXT("FLogManagerModule: fail to close current file \n"));
 		return false;
 	}
-	UE_LOG(LogManagerMsg, Log, TEXT("FLogManagerModule:	current file closed\n"));
+	//UE_LOG(LogManagerMsg, Warning, TEXT("FLogManagerModule:	current file closed\n"));
 	return true;
 }
 
 // ----------------------------------------------------------------------------------------
-// Begin/End a log entry
+// Helper functions to start a log entry or a config data block
 // ----------------------------------------------------------------------------------------
 
 bool FLogManagerModule::BeginLogEntry(EEvent ename, float gameTime, int nbFields)
@@ -178,20 +183,42 @@ bool FLogManagerModule::BeginLogEntry(EEvent ename, float gameTime, int nbFields
 	FTCHARToUTF8 Converted(*EventStr); // persistant convertion
 	const char* EventAnsi = Converted.Get();
 
-	if (!logManager->NewJSonEvent(EventAnsi, gameTime, date.ToUnixTimestamp(), date.GetMillisecond(), (uint64)GFrameNumber, nbFields)) {
-		UE_LOG(LogManagerMsg, Error, TEXT("FLogManagerModule: BeginLogEntry fail\n"));
+	if (!logManager->AddComposedData(6)) {
+		UE_LOG(LogManagerMsg, Error, TEXT("BeginLogEntry: fail to start entry composed of 6 fields\n"));
 		return false;
 	}
-	//UE_LOG(LogManagerMsg, Log, TEXT("Write new JSonEvent %s !\n"), *EventStr);
+	if (!logManager->AddStringData(EventAnsi, "event")) {
+		UE_LOG(LogManagerMsg, Error, TEXT("BeginLogEntry: fail to write (\"event\": %s)\n"), UTF8_TO_TCHAR(EventAnsi));
+		return false;
+	}
+	if (!logManager->AddFloatData(gameTime, "gameTime")) {
+		UE_LOG(LogManagerMsg, Error, TEXT("BeginLogEntry: fail to write (\"gameTime\": %f)\n"), gameTime);
+		return false;
+	}
+	if (!logManager->AddLongLongData(date.ToUnixTimestamp(), "unixTimeSeconds")) {
+		UE_LOG(LogManagerMsg, Error, TEXT("BeginLogEntry: fail to write (\"unixTimeSeconds\": %lld)\n"), date.ToUnixTimestamp());
+		return false;
+	}
+	if (!logManager->AddLongLongData(date.GetMillisecond(), "unixTimeMilliseconds")) {
+		UE_LOG(LogManagerMsg, Error, TEXT("BeginLogEntry: fail to write (\"unixTimeMilliseconds\": %d)\n"), date.GetMillisecond());
+		return false;
+	}
+	if (!logManager->AddLongLongData((uint64)GFrameNumber, "unixTimeSeconds")) {
+		UE_LOG(LogManagerMsg, Error, TEXT("BeginLogEntry: fail to write (\"unixTimeSeconds\": %lld)\n"), (uint64)GFrameNumber);
+		return false;
+	}
+	if (!logManager->AddComposedData(nbFields, "data")) {
+		UE_LOG(LogManagerMsg, Error, TEXT("BeginLogEntry: fail to start entry data composed of %d fields\n"), nbFields);
+		return false;
+	}
 	return true;
 }
 
 bool FLogManagerModule::BeginConfigData(int nbFields) {
-	if (!logManager->NewJsonConfigData(nbFields)) {
-		UE_LOG(LogManagerMsg, Error, TEXT("FLogManagerModule: fail BeginConfigData with %d fields\n"), nbFields);
+	if (!logManager->AddComposedData(nbFields)) {
+		UE_LOG(LogManagerMsg, Error, TEXT("BeginLogEntry: fail to start entry composed of %d fields\n"), nbFields);
 		return false;
 	}
-	//UE_LOG(LogManagerMsg, Log, TEXT("Start to write new ConfigData (%d)!\n"), nbFields);
 	return true;
 }
 
@@ -200,73 +227,82 @@ bool FLogManagerModule::BeginConfigData(int nbFields) {
 // Add data to a log entry
 // ----------------------------------------------------------------------------------------
 
-bool FLogManagerModule::AddStringData(const FString key, const FString& value)
+bool FLogManagerModule::AddStringData(const FString& value, const FString& key)
 {
-	if (!logManager->AddStringData(TCHAR_TO_ANSI(*key), TCHAR_TO_ANSI(*value))) {
+	if (!logManager->AddStringData(TCHAR_TO_ANSI(*value), TCHAR_TO_ANSI(*key))) {
 		UE_LOG(LogManagerMsg, Error, TEXT("AddStringData: fail to write (%s:%s)\n"), UTF8_TO_TCHAR(*key), UTF8_TO_TCHAR(*value));
 		return false;
 	}
 	return true;
 }
 
-bool FLogManagerModule::AddIntData(const FString& key, int value)
+bool FLogManagerModule::AddIntData(int value, const FString& key)
 {
-	if (!logManager->AddIntData(TCHAR_TO_ANSI(*key), value)) {
+	if (!logManager->AddIntData(value, TCHAR_TO_ANSI(*key))) {
 		UE_LOG(LogManagerMsg, Error, TEXT("AddIntData: fail to write (%s:%d)\n"), UTF8_TO_TCHAR(*key), value);
 		return false;
 	}
 	return true;
 }
 
-bool FLogManagerModule::AddFloatData(const FString& key, float value)
+bool FLogManagerModule::AddFloatData(float value, const FString& key)
 {
-	if (!logManager->AddFloatData(TCHAR_TO_ANSI(*key), value)) {
+	if (!logManager->AddFloatData(value, TCHAR_TO_ANSI(*key))) {
 		UE_LOG(LogManagerMsg, Error, TEXT("AddFloatData: fail to write (%s:%f)\n"), UTF8_TO_TCHAR(*key), value);
 		return false;
 	}
 	return true;
 }
 
-bool FLogManagerModule::AddBoolData(const FString& key, bool value)
+bool FLogManagerModule::AddBoolData(bool value, const FString& key)
 {
-	if (!logManager->AddBoolData(TCHAR_TO_ANSI(*key), value)) {
+	if (!logManager->AddBoolData(value, TCHAR_TO_ANSI(*key))) {
 		UE_LOG(LogManagerMsg, Error, TEXT("AddBoolData: fail to write (%s:%d)\n"), UTF8_TO_TCHAR(*key), value);
 		return false;
 	}
 	return true;
 }
 
-bool FLogManagerModule::AddUIntData(const FString& key, unsigned int value)
+bool FLogManagerModule::AddUIntData(unsigned int value, const FString& key)
 {
-	if (!logManager->AddUIntData(TCHAR_TO_ANSI(*key), value)) {
+	if (!logManager->AddUIntData(value, TCHAR_TO_ANSI(*key))) {
 		UE_LOG(LogManagerMsg, Error, TEXT("AddUIntData: fail to write (%s:%u)\n"), UTF8_TO_TCHAR(*key), value);
 		return false;
 	}
 	return true;
 }
 
-bool FLogManagerModule::AddLongLongData(const FString& key, signed long long value)
+bool FLogManagerModule::AddLongLongData(signed long long value, const FString& key)
 {
-	if (!logManager->AddLongLongData(TCHAR_TO_ANSI(*key), value)) {
+	if (!logManager->AddLongLongData(value, TCHAR_TO_ANSI(*key))) {
 		UE_LOG(LogManagerMsg, Error, TEXT("AddLongLongData: fail to write (%s:%lld)\n"), UTF8_TO_TCHAR(*key), value);
 		return false;
 	}
 	return true;
 }
 
-bool FLogManagerModule::AddULongLongData(const FString& key, unsigned long long value)
+bool FLogManagerModule::AddULongLongData(unsigned long long value, const FString& key)
 {
-	if (!logManager->AddULongLongData(TCHAR_TO_ANSI(*key), value)) {
+	if (!logManager->AddULongLongData(value, TCHAR_TO_ANSI(*key))) {
 		UE_LOG(LogManagerMsg, Error, TEXT("AddULongLongData: fail to write (%s:%lld)\n"), UTF8_TO_TCHAR(*key), value);
 		return false;
 	}
 	return true;
 }
 
-bool FLogManagerModule::AddComposedData(const FString& key, unsigned int nbSubPairs)
+bool FLogManagerModule::AddComposedData(unsigned int nbSubPairs, const FString& key)
 {
-	if (!logManager->AddComposedData(TCHAR_TO_ANSI(*key), nbSubPairs)) {
+	if (!logManager->AddComposedData(nbSubPairs, TCHAR_TO_ANSI(*key))) {
 		UE_LOG(LogManagerMsg, Error, TEXT("AddComposedData: fail to write (%s:%d)\n"), UTF8_TO_TCHAR(*key), nbSubPairs);
+		return false;
+	}
+	return true;
+}
+
+bool FLogManagerModule::AddArrayData(unsigned int nbSubPairs, const FString& key)
+{
+	if (!logManager->AddArrayData(nbSubPairs, TCHAR_TO_ANSI(*key))) {
+		UE_LOG(LogManagerMsg, Error, TEXT("AddArrayData: fail to write (%s:%d)\n"), UTF8_TO_TCHAR(*key), nbSubPairs);
 		return false;
 	}
 	return true;

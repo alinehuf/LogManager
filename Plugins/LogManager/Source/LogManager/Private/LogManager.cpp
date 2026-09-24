@@ -4,25 +4,28 @@ bool LogManager::Init(const LogManagerConstants::LogBufferConfig& Config)
 {
     bufferPool = MakeUnique<BufferPool>();
     // Initialize the buffer pool with bufferCount buffers of size bufferSize
-    if (!bufferPool->Init(Config.bufferSize, Config.bufferCount)) {
+    if (!bufferPool->Init(Config.bufferCount, Config.bufferSize)) {
         bufferPool.Reset();
-        UE_LOG(LogManagerMsg, Error, TEXT("Failed to create BufferPool during initialization"));
+        UE_LOG(LogManagerMsg, Error, TEXT("LogManager: Failed to create BufferPool during initialization"));
         return false;
     }
     // Initialize the single-producer, single-consumer buffer queues with a capacity of queueCapacity
+	buffersFree = MakeUnique<SPSCBufferQueue>();
+	buffersFull = MakeUnique<SPSCBufferQueue>();
     buffersFree->Init(Config.queueCapacity); 
     buffersFull->Init(Config.queueCapacity);
     // place buffers in the free queue
     for (uint32 i = 0; i < bufferPool->GetNumBuffers(); ++i) {
         LogBuffer* buffer = bufferPool->GetBuffer(i);
         if (!buffersFree->Enqueue(buffer)) {
-            UE_LOG(LogManagerMsg, Error, TEXT("Failed to enqueue buffer %d into free queue during initialization"), i);
+            UE_LOG(LogManagerMsg, Error, TEXT("LogManager: Failed to enqueue buffer %d into free queue during initialization"), i);
             return false;
         }
     }
     // create the worker thread that will handle writing buffers to JSON files
     worker = MakeUnique<BufferToJsonWorker>(*buffersFree, *buffersFull, Config.writeCacheSize);
     thread.Reset(FRunnableThread::Create(worker.Get(), TEXT("BufferToJsonWorker")));
+    UE_LOG(LogManagerMsg, Error, TEXT("LogManager: thread created with worker"));
     return true;
 }
 
@@ -58,6 +61,7 @@ bool LogManager::SafeSnprintfAppend(const char* what, const char* format, ...)
     // Try to write into the buffer
     int written = vsnprintf(currentBuffer->data + currentBuffer->offset, currentBuffer->size - currentBuffer->offset, format, args);
     va_end(args);
+    
     // Check for encoding error
     if (written < 0)
     {
@@ -65,30 +69,15 @@ bool LogManager::SafeSnprintfAppend(const char* what, const char* format, ...)
         va_end(argsRetry);
         return false;
     }
-    // Check if the written data fits in the current buffer
+    // Check if the written data doesnt fits in the current buffer
     if (currentBuffer->offset + written + 1 > currentBuffer->size)
     {
         // Not enough space in the current buffer, we need to send it to the worker and get a new one
-        if (currentBuffer->offset > 0)
-        {
-            if (!buffersFull->Enqueue(currentBuffer))
-            {
-                va_end(argsRetry);
-                UE_LOG(LogManagerMsg, Error, TEXT("SafeSnprintfAppend: can't enqueue full buffer"));
-                return false;
-            }
-            else {
-                worker->NotifySomethingToDo();
-            }
-        }
-        // Get a new buffer from the free queue
-        if (!buffersFree->Dequeue(currentBuffer))
+        if (!GetNewBuffer())
         {
             va_end(argsRetry);
-            UE_LOG(LogManagerMsg, Error, TEXT("SafeSnprintfAppend: no free buffer available"));
             return false;
         }
-        currentBuffer->offset = 0; // Reset the offset for the new buffer
         // An empty buffer should be large enough to hold the data, if not, it's an error
         if (uint32(written + 1) > currentBuffer->size)
         {
@@ -110,35 +99,23 @@ bool LogManager::SafeSnprintfAppend(const char* what, const char* format, ...)
     return true;
 }
 
-bool LogManager::NewJSonEvent(const char* e,
-    float gameTime,
-    signed long long unixTimeSeconds,
-    int unixTimeMilliseconds,
-    signed long long frameCount,
-    unsigned int nbDatas) {
-    if (!SafeSnprintfAppend("event", "%c%s", T_EVENT, e))
+bool LogManager::GetNewBuffer() {
+    if (!buffersFull->Enqueue(currentBuffer))
+    {
+        UE_LOG(LogManagerMsg, Error, TEXT("SafeSnprintfAppend: can't enqueue full buffer"));
         return false;
-    if (!SafeSnprintfAppend("gameTime", "%f", gameTime))
+    }
+    else {
+        worker->NotifySomethingToDo();
+    }
+    // Get a new buffer from the free queue
+    if (!buffersFree->Dequeue(currentBuffer))
+    {
+        UE_LOG(LogManagerMsg, Error, TEXT("SafeSnprintfAppend: no free buffer available"));
         return false;
-    if (!SafeSnprintfAppend("unixTimeSeconds", "%lld", unixTimeSeconds))
-        return false;
-    if (!SafeSnprintfAppend("unixTimeMilliseconds", "%d", unixTimeMilliseconds))
-        return false;
-    if (!SafeSnprintfAppend("frameCount", "%lld", frameCount))
-        return false;
-    if (!SafeSnprintfAppend("nbDatas", "%c%cdata", T_COMPOSED, (char)nbDatas))
-        return false;
-    return true;
-}
-
-bool LogManager::NewJsonConfigData(unsigned int nbDatas) {
-    if (nbDatas > 255) {
-        UE_LOG(LogManagerMsg, Error, TEXT("NewJsonConfigData: nbDatas (%d) exceeds the maximum allowed value of 255"), nbDatas);
-        return false;
-	}
-    if (!SafeSnprintfAppend("config", "%c%c", T_CONFIG, (char)nbDatas))
-        return false;
-    return true;
+    }
+    currentBuffer->offset = 0; // Reset the offset for the new buffer
+	return true;
 }
 
 bool LogManager::OpenNewJsonFile(const FString& filepath) {
@@ -152,62 +129,84 @@ bool LogManager::CloseJSonFile()
 {
     if (!SafeSnprintfAppend("closeFile", "%c", T_CLOSELOGFILE))
         return false;
+    if (currentBuffer->offset != 0) {
+		// Message to close the file is in the current buffer, send it for execution, and get a new buffer
+        if(!GetNewBuffer()) {
+            UE_LOG(LogManagerMsg, Error, TEXT("LogManager: can't enqueue buffer after writing T_CLOSELOGFILE"));
+            return false;
+        }
+	}
     return true;
 }
 
-
-bool LogManager::AddStringData(const char* key, const char* value) {
+bool LogManager::AddStringData(const char* value, const char* key) {
     if (!SafeSnprintfAppend("addStringData", "%c%s%c%s", T_STRING, key, 0, value))
         return false;
     return true;
 }
 
-bool LogManager::AddIntData(const char* key, int value) {
+bool LogManager::AddIntData(int value, const char* key) {
     if (!SafeSnprintfAppend("addIntData", "%c%s%c%d", T_NUMBER, key, 0, value))
         return false;
     return true;
 }
 
-bool LogManager::AddFloatData(const char* key, float value) {
+bool LogManager::AddFloatData(float value, const char* key) {
     if (!SafeSnprintfAppend("addFloatData", "%c%s%c%f", T_NUMBER, key, 0, value))
         return false;
     return true;
 }
 
-bool LogManager::AddBoolData(const char* key, bool value) {
+bool LogManager::AddBoolData(bool value, const char* key) {
     if (!SafeSnprintfAppend("addBoolData", "%c%s%c%s", T_BOOLEAN, key, 0, (value ? "true" : "false")))
         return false;
     return true;
 }
 
-bool LogManager::AddUIntData(const char* key, unsigned int value) {
+bool LogManager::AddUIntData(unsigned int value, const char* key) {
     if (!SafeSnprintfAppend("addUIntData", "%c%s%c%u", T_NUMBER, key, 0, value))
         return false;
     return true;
 }
 
-bool LogManager::AddLongLongData(const char* key, signed long long value) {
+bool LogManager::AddLongLongData(signed long long value, const char* key) {
     if (!SafeSnprintfAppend("addLongLongData", "%c%s%c%lld", T_NUMBER, key, 0, value))
         return false;
     return true;
 }
 
-bool LogManager::AddULongLongData(const char* key, unsigned long long value) {
+bool LogManager::AddULongLongData(unsigned long long value, const char* key) {
     if (!SafeSnprintfAppend("addULongLongData", "%c%s%c%llu", T_NUMBER, key, 0, value))
         return false;
     return true;
 }
 
-bool LogManager::AddComposedData(const char* key, unsigned int nbSubPairs) {
+bool LogManager::AddComposedData(unsigned int nbSubPairs, const char* key) {
     if (!SafeSnprintfAppend("addComposedData", "%c%c%s", T_COMPOSED, nbSubPairs, key))
         return false;
     return true;
 }
 
-void LogManager::RequestShutdown() 
+bool LogManager::AddArrayData(unsigned int nbSubPairs, const char* key) {
+    if (!SafeSnprintfAppend("addArrayData", "%c%c%s", T_ARRAY, nbSubPairs, key))
+        return false;
+    return true;
+}
+
+bool LogManager::RequestShutdown()
 {
+    //UE_LOG(LogManagerMsg, Warning, TEXT("LogManager: receive shutdown request"));
+    if (currentBuffer != nullptr && currentBuffer->offset != 0) {
+        //UE_LOG(LogManagerMsg, Warning, TEXT("LogManager: something to write remains in the current buffer"));
+        if(!buffersFull->Enqueue(currentBuffer)) {
+            UE_LOG(LogManagerMsg, Error, TEXT("LogManager: can't enqueue last buffer before shuting down"));
+            return false;
+        }
+    }
+    //UE_LOG(LogManagerMsg, Warning, TEXT("LogManager: request worker shutdown"));
     // Wait for the worker thread to finish before destructing
     worker->RequestShutdown();
+    return true;
 }
 
 bool LogManager::IsShutdownFinished() const

@@ -1,12 +1,9 @@
 #include "JsonFileWriter.h"
-
 #include "Misc/FileHelper.h"
 #include "Serialization/Archive.h"
-
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
-
 
 FJsonFileWriter::FJsonFileWriter(uint32 InBufferSize)
 {

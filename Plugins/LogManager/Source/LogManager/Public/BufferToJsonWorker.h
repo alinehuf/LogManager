@@ -21,8 +21,7 @@ public:
 	bool IsFinished() const; // Returns true if shutdown is requested and the worker has finished processing all buffers.
 private:
     bool WriteBufferToJSon();
-    bool WriteData();
-    //const char* ReadString(uint32* ReadHead);
+    bool UpdateStack();
 
 private:
 
@@ -35,6 +34,10 @@ private:
     SPSCBufferQueue& buffersFull; // SPSC queue : Game/producer -> Worker
     
     LogStreamReader reader;
+    bool startOfFile = true; // to know if we just start to write in a new file (no comma to put before next T_EVENT)
+	int stack[10] = { 0 };   // stack to keep track of the number of sub-pairs in nested composed data
+    uint8 stackType[10] = { 0 }; // stack to keep track of the type of nested composed data (T_COMPOSED or T_ARRAY)
+	int sizeStack = 0;       // current size of the stack
     FJsonFileWriter jsonWriter; // JSON file writer. Used exclusively by this worker thread.
 
 	FEvent* somethingToDoEvent = nullptr; // Event to signal the worker thread that there is something to do (a buffer has been enqueued in BuffersFull or shutdown is requested). This event is set by the producer thread and waited on by the worker thread.

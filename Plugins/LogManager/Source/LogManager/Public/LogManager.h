@@ -13,27 +13,29 @@ public:
 
     long long GetNextID(long long OriginalId);
 
-    void RequestShutdown();
+    bool RequestShutdown();
     bool IsShutdownFinished() const;
 
     bool OpenNewJsonFile(const FString& filepath);
     bool CloseJSonFile();
 
-    bool NewJSonEvent(const char* e, float gameTime, signed long long unixTimeSeconds, int unixTimeMilliseconds, signed long long frameCount, unsigned int nbDatas);
-    bool NewJsonConfigData(unsigned int nbDatas);
+    //bool NewJSonEvent(const char* e, float gameTime, signed long long unixTimeSeconds, int unixTimeMilliseconds, signed long long frameCount, unsigned int nbDatas);
+    //bool NewJsonConfigData(unsigned int nbDatas);
 
-    bool AddStringData(const char* key, const char* value);
-    bool AddIntData(const char* key, int value);
-    bool AddFloatData(const char* key, float value);
-    bool AddBoolData(const char* key, bool value);
-    bool AddUIntData(const char* key, unsigned int value);
-    bool AddLongLongData(const char* key, signed long long value);
-    bool AddULongLongData(const char* key, unsigned long long value);
-    bool AddComposedData(const char* key, unsigned int nbSubPairs);
+    bool AddStringData(const char* value, const char* key = "");
+    bool AddIntData(int value, const char* key = "");
+    bool AddFloatData(float value, const char* key = "");
+    bool AddBoolData(bool value, const char* key = "");
+    bool AddUIntData(unsigned int value, const char* key = "");
+    bool AddLongLongData(signed long long value, const char* key = "");
+    bool AddULongLongData(unsigned long long value, const char* key = "");
+    bool AddComposedData(unsigned int nbSubPairs, const char* key = "");
+    bool AddArrayData(unsigned int nbSubPairs, const char* key = "");
 
 private:
 	// helper function
     bool SafeSnprintfAppend(const char* what, const char* format, ...);
+    bool GetNewBuffer();
 
 	// worker and thread (FRunnable and FRunnableThread)
     TUniquePtr<BufferToJsonWorker> worker;

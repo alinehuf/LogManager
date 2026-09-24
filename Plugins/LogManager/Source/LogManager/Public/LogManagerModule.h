@@ -143,7 +143,7 @@ public:
      * Requests the logging library to begin its shutdown process.
      * This is asynchronous; use IsShutdownFinished() to check completion.
      */
-    void RequestShutdown();
+    bool RequestShutdown();
     /**
      * Checks whether the shutdown process of the logging library has completed.
      * This is useful to ensure that all pending log entries have been flushed
@@ -201,7 +201,7 @@ public:
      * @param value  The string value to write.
      * @return       True on success, false on write failure.
      */
-    bool AddStringData(const FString key, const FString& value);
+    bool AddStringData(const FString& value, const FString& key = "");
 
     /**
      * Appends a signed integer (int) key-value pair to the current log entry.
@@ -210,7 +210,7 @@ public:
      * @param value  The integer value to write.
      * @return       True on success, false on write failure.
      */
-    bool AddIntData(const FString& key, int value);
+    bool AddIntData(int value, const FString& key = "");
 
     /**
      * Appends a float key-value pair to the current log entry.
@@ -219,7 +219,7 @@ public:
      * @param value  The float value to write.
      * @return       True on success, false on write failure.
      */
-    bool AddFloatData(const FString& key, float value);
+    bool AddFloatData(float value, const FString& key = "");
 
     /**
      * Appends a boolean key-value pair to the current log entry.
@@ -228,7 +228,7 @@ public:
      * @param value  The boolean value to write.
      * @return       True on success, false on write failure.
      */
-    bool AddBoolData(const FString& key, bool value);
+    bool AddBoolData(bool value, const FString& key = "");
 
     /**
      * Appends an unsigned integer (uint32) key-value pair to the current log entry.
@@ -237,7 +237,7 @@ public:
      * @param value  The unsigned integer value to write.
      * @return       True on success, false on write failure.
      */
-    bool AddUIntData(const FString& key, unsigned int value);
+    bool AddUIntData(unsigned int value, const FString& key = "");
 
     /**
      * Appends a signed 64-bit integer key-value pair to the current log entry.
@@ -246,7 +246,7 @@ public:
      * @param value  The signed long long value to write.
      * @return       True on success, false on write failure.
      */
-    bool AddLongLongData(const FString& key, signed long long value);
+    bool AddLongLongData(signed long long value, const FString& key = "");
 
     /**
      * Appends an unsigned 64-bit integer key-value pair to the current log entry.
@@ -256,7 +256,7 @@ public:
      * @param value  The unsigned long long value to write.
      * @return       True on success, false on write failure.
      */
-    bool AddULongLongData(const FString& key, unsigned long long value);
+    bool AddULongLongData(unsigned long long value, const FString& key = "");
 
     /**
      * Begins a nested JSON object within the current log entry.
@@ -267,7 +267,8 @@ public:
      * @param nbSubPairs  Number of child key-value fields that will follow.
      * @return            True on success, false on write failure.
      */
-    bool AddComposedData(const FString& key, unsigned int nbSubPairs);
+    bool AddComposedData(unsigned int nbSubPairs, const FString& key = "");
+    bool AddArrayData(unsigned int nbSubPairs, const FString& key = "");
 
     /**
      * Generates the next unique player/session ID based on the previous one.

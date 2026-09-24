@@ -67,8 +67,8 @@ namespace LogManagerConstants
 	 */
 	struct LogBufferConfig
 	{
-		int32 bufferSize;
-		int32 bufferCount;
+		int32 bufferSize;     // TODO : faire un benchmark pour differentes tailles de buffer (1 MiB, 4 MiB, 16 MiB)
+		int32 bufferCount;    // TODO : faire un benchmark pour differents nombre de buffers (4, 8, 16)
 		int32 queueCapacity;
 		int32 writeCacheSize; // TODO : faire un benchmark pour  64 KiB, 256 KiB, 1 MiB
 	};

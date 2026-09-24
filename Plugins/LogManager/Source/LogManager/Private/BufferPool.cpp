@@ -8,7 +8,7 @@ bool BufferPool::Init(uint32 numBuffers, uint32 bufferSize)
 	// Should not be called more than once, but if it is, free the previous memory block to avoid leaks
     if (bigMemoryBlock)
     {
-        UE_LOG(LogManagerMsg, Error, TEXT("Init called again in BufferPool!"));
+        UE_LOG(LogManagerMsg, Error, TEXT("Init called again in BufferPool! This should not happen!"));
         return false;
     }
     // allocate a single large memory block for all buffers to improve cache locality and reduce fragmentation

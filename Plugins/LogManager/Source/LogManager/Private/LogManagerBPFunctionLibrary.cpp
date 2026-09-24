@@ -67,20 +67,20 @@ bool ULogManagerBPFunctionLibrary::WriteLog_XPStart(float gameTime, int64 userId
 		LexToString((uint64)userId) + "_" + settingToString(currentSetting) + ".json";
 	// Create/Open the file
 	if (!FLogManagerModule::Get().OpenNewJSonFile(filepath)) return false;
-	UE_LOG(LogManagerMsg, Log, TEXT("ULogManagerBPFunctionLibrary: Create file %s\n"), *filepath);
+	//UE_LOG(LogManagerMsg, Log, TEXT("ULogManagerBPFunctionLibrary: Create file %s\n"), *filepath);
 	// Write the XP_START event with 3 top-level fields:
 	//   - PlayerId (uint64)
 	//   - CurrentSetting (string)
 	//   - StartLocation (composed: x, y, z)
 	if (!FLogManagerModule::Get().BeginLogEntry(EEvent::XP_START, gameTime, 3)) return false;
 	// PlayerId and CurrentSetting
-	if (!FLogManagerModule::Get().AddULongLongData("PlayerId", (uint64)userId)) return false;
-	if (!FLogManagerModule::Get().AddStringData("CurrentSetting", settingToString(currentSetting))) return false;
+	if (!FLogManagerModule::Get().AddULongLongData((uint64)userId, "PlayerId")) return false;
+	if (!FLogManagerModule::Get().AddStringData(settingToString(currentSetting), "CurrentSetting")) return false;
 	// StartLocation is written as a nested JSON object with 3 sub-field
-	if (!FLogManagerModule::Get().AddComposedData("StartLocation", 3)) return false;
-	if (!	FLogManagerModule::Get().AddFloatData("x", startLocation.X)) return false;
-	if (!	FLogManagerModule::Get().AddFloatData("y", startLocation.Y)) return false;
-	if (!	FLogManagerModule::Get().AddFloatData("z", startLocation.Z)) return false;
+	if (!FLogManagerModule::Get().AddComposedData(3, "StartLocation")) return false;
+	if (!	FLogManagerModule::Get().AddFloatData(startLocation.X, "x")) return false;
+	if (!	FLogManagerModule::Get().AddFloatData(startLocation.Y, "y")) return false;
+	if (!	FLogManagerModule::Get().AddFloatData(startLocation.Z, "z")) return false;
 	return true;
 }
 
@@ -106,12 +106,12 @@ bool ULogManagerBPFunctionLibrary::CreateNewConfigFile(int64 previousUserId, ESe
 	FString filepath = LogManagerConstants::GetBaseLogDirectory() + "config.json";
 	// Create/Open the file
 	if (!FLogManagerModule::Get().OpenNewJSonFile(filepath)) return false;
-	UE_LOG(LogManagerMsg, Log, TEXT("Create file %s\n"), *filepath);
+	//UE_LOG(LogManagerMsg, Log, TEXT("Create file %s\n"), *filepath);
 	// Write the config block with 2 fields: 
 	if (!FLogManagerModule::Get().BeginConfigData(2)) return false;
 	// PlayerId and Setting
-	if (!FLogManagerModule::Get().AddULongLongData("PlayerId", (uint64)nextId)) return false;
-	if (!FLogManagerModule::Get().AddStringData("Setting", settingToString(nextSetting))) return false;
+	if (!FLogManagerModule::Get().AddULongLongData((uint64)nextId, "PlayerId")) return false;
+	if (!FLogManagerModule::Get().AddStringData(settingToString(nextSetting), "Setting")) return false;
 	// Close the log file
 	if (!FLogManagerModule::Get().CloseJSonFile()) return false;
 	return true;
@@ -157,12 +157,12 @@ bool ULogManagerBPFunctionLibrary::WriteLog_StartSurvey(float gameTime, int64 us
 		LexToString((uint64)userId) + "_startSurvey.json";
 	// Create/Open the file
 	if (!FLogManagerModule::Get().OpenNewJSonFile(filepath)) return false;
-	UE_LOG(LogManagerMsg, Log, TEXT("Create file %s\n"), *filepath);
+	//UE_LOG(LogManagerMsg, Log, TEXT("Create file %s\n"), *filepath);
 	// Write the START_SURVEY event with 3 fields: Evaluation, Usefulness, Comment
 	if (!FLogManagerModule::Get().BeginLogEntry(EEvent::START_SURVEY, gameTime, 3)) return false;
-	if (!FLogManagerModule::Get().AddIntData("Evaluation", evaluation)) return false;
-	if (!FLogManagerModule::Get().AddBoolData("Usefullness", usefullness)) return false;
-	if (!FLogManagerModule::Get().AddStringData("Comment", comment)) return false;
+	if (!FLogManagerModule::Get().AddIntData(evaluation, "Evaluation")) return false;
+	if (!FLogManagerModule::Get().AddBoolData(usefullness, "Usefullness")) return false;
+	if (!FLogManagerModule::Get().AddStringData(comment, "Comment")) return false;
 	// Close the log file
 	if (!FLogManagerModule::Get().CloseJSonFile()) return false;
 	return true;
@@ -173,7 +173,7 @@ bool ULogManagerBPFunctionLibrary::WriteLog_FinalSurvey(float gameTime, TMap<FSt
 	// Write the FINAL_SURVEY event with a single composed field "Answers"
 	// containing one sub-field per question-answer pair.
 	if (!FLogManagerModule::Get().BeginLogEntry(EEvent::FINAL_SURVEY, gameTime, 1)) return false;
-	if (!FLogManagerModule::Get().AddComposedData("Answers", questionsAndAnswers.Num())) return false;
+	if (!FLogManagerModule::Get().AddComposedData(questionsAndAnswers.Num(), "Answers")) return false;
 	for (const auto& Elem : questionsAndAnswers) {
 		if (!FLogManagerModule::Get().AddStringData(Elem.Key, Elem.Value)) return false;
 	}
@@ -188,10 +188,10 @@ bool ULogManagerBPFunctionLibrary::WriteLog_CubeInteraction(float gameTime, bool
 	//   - Distance (int64): distance in Unreal units between participant and cube
 	//   - Name (string): identifier of the cube involved
 	if (!FLogManagerModule::Get().BeginLogEntry(EEvent::CUBE_INTERACTION, gameTime, 4)) return false;
-	if (!FLogManagerModule::Get().AddBoolData("IsGrabbed", isGrabbed)) return false;
-	if (!FLogManagerModule::Get().AddFloatData("Timer", timer)) return false;
-	if (!FLogManagerModule::Get().AddLongLongData("Distance", distance)) return false;
-	if (!FLogManagerModule::Get().AddStringData("Name", name.ToString())) return false;
+	if (!FLogManagerModule::Get().AddBoolData(isGrabbed, "IsGrabbed")) return false;
+	if (!FLogManagerModule::Get().AddFloatData(timer, "Timer")) return false;
+	if (!FLogManagerModule::Get().AddLongLongData(distance, "Distance")) return false;
+	if (!FLogManagerModule::Get().AddStringData(name.ToString(), "Name")) return false;
 	return true;
 }
 
@@ -202,13 +202,13 @@ bool ULogManagerBPFunctionLibrary::WriteLog_BoxEvent(float gameTime, int32 numbe
 	//   - Location (composed: x, y, z): world-space position of the zone
 	//   - Inside (bool): true = participant entered the zone, false = exited
 	if (!FLogManagerModule::Get().BeginLogEntry(EEvent::BOX_EVENT, gameTime, 3)) return false;
-	if (!FLogManagerModule::Get().AddUIntData("Number", static_cast<uint32>(number))) return false;
+	if (!FLogManagerModule::Get().AddUIntData(static_cast<uint32>(number), "Number")) return false;
 	// Location is written as a nested JSON object with 3 sub-fields
-	if (!FLogManagerModule::Get().AddComposedData("Location", 3)) return false;
-	if (!FLogManagerModule::Get().AddFloatData("x", location.X)) return false;
-	if (!FLogManagerModule::Get().AddFloatData("y", location.Y)) return false;
-	if (!FLogManagerModule::Get().AddFloatData("z", location.Z)) return false;
-	if (!FLogManagerModule::Get().AddBoolData("Inside", inside)) return false;
+	if (!FLogManagerModule::Get().AddComposedData(3, "Location")) return false;
+	if (!FLogManagerModule::Get().AddFloatData(location.X, "x")) return false;
+	if (!FLogManagerModule::Get().AddFloatData(location.Y, "y")) return false;
+	if (!FLogManagerModule::Get().AddFloatData(location.Z, "z")) return false;
+	if (!FLogManagerModule::Get().AddBoolData(inside, "Inside")) return false;
 	return true;
 }
 
@@ -244,9 +244,9 @@ bool ULogManagerBPFunctionLibrary::WriteLog_Perf_test(float gameTime, int logPer
 	double Start = FPlatformTime::Seconds();
 	// Write PERF_TEST event with 3 top-level fields:
 	if (!FLogManagerModule::Get().BeginLogEntry(EEvent::PERF_TEST, gameTime, 3)) return false;
-	if (!FLogManagerModule::Get().AddIntData("logPerFrame", logPerFrame)) return false;
-	if (!FLogManagerModule::Get().AddFloatData("deltaTime", deltaTime)) return false;
-	if (!FLogManagerModule::Get().AddIntData("numLog", logNum)) return false;
+	if (!FLogManagerModule::Get().AddIntData(logPerFrame, "logPerFrame")) return false;
+	if (!FLogManagerModule::Get().AddFloatData(deltaTime, "deltaTime")) return false;
+	if (!FLogManagerModule::Get().AddIntData(logNum, "numLog")) return false;
 
 	double End = FPlatformTime::Seconds();
 	Total += (End - Start);  
