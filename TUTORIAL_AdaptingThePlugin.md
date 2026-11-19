@@ -10,7 +10,7 @@
 ## Table of Contents
 
 1. [Overview: How the Plugin Works](#1-overview-how-the-plugin-works)
-2. [The Concrete Example: A VR Pedestrian Study](#2-the-concrete-example-a-vr-pedestrian-study)
+2. [A Concrete Example: A VR Pedestrian Study](#2-the-concrete-example-a-vr-pedestrian-study)
 3. [Step 1 — Identify the Events You Need to Log](#step-1--identify-the-events-you-need-to-log)
 4. [Step 2 — Define Your Events in `LogManagerConstants.h`](#step-2--define-your-events-in-logmanagerconstantsh)
 5. [Step 3 — Define Your Experimental Conditions in `LogManagerConstants.h`](#step-3--define-your-experimental-conditions-in-logmanagerconstantsh)
@@ -28,12 +28,12 @@
 Before touching any file, it helps to understand the overall architecture with three layers:
 
 ```
-Your Blueprint  ──calls──►  LogManagerBPFunctionLibrary  ──calls──►  FLogManagerModule  ──calls──►  liblogmanager.dll
-(UE5 visual)                (the file you modify)                    (do not modify)                (do not modify)
+Your Blueprint  ──calls──►  LogManagerBPFunctionLibrary  ──calls──►  LogManagerModule
+(UE5 visual)                (the file you modify)                    (do not modify)
 ```
 
-- **`liblogmanager.dll`** — a compiled C library that does the actual file writing. You never touch this.
-- **`FLogManagerModule`** (`LogManager.h` / `LogManager.cpp`) — the UE5 module that loads the DLL and exposes its functions as C++ methods. You never touch this either.
+- **`LogManagerModule`** (`LogManager.h` / `LogManager.cpp`) — the UE5 module that loads the DLL and exposes its functions as C++ methods. You never touch this.
+- **`LogManager`**, **`SPSCBufferQueue`**, **`BufferPool`**, **`LogStreamReader`**, **`JsonFileWriter`**, **`BufferToJsonWorker`** (`.h` / `.cpp`) — the intern classes of the plugin. You never touch this either. 
 - **`LogManagerBPFunctionLibrary`** — this is your workspace. You add one C++ function here for each event you want to log.
 - **`LogManagerConstants.h`** — you define your event names and experimental conditions here.
 
@@ -46,7 +46,7 @@ Your Blueprint  ──calls──►  LogManagerBPFunctionLibrary  ──calls�
 
 ---
 
-## 2. The Concrete Example: A VR Pedestrian Study
+## 2. A Concrete Example: A VR Pedestrian Study
 
 Throughout this guide, we use a real experiment as our working example: a study investigating how footstep sounds influence collision-avoidance behavior between a real participant and a virtual agent in VR ([Hufschmitt et al., IEEE VR 2026](https://inria.hal.science/hal-05514579v1)).
 
@@ -144,7 +144,7 @@ enum class EEvent : uint8 {
 
 **How to change the directory used to store the log files ?**
 
-The logs directory is defined by the `GetBaseLogDirectory()` function in `LogManagerConstants.h`. We recommend creating your log directory inside the `Project Persistent Download Dir` folder, which will be present and accessible on both Windows and Android. If you want, for example, to renamme the directory "PedestrianLogs" : 
+The logs directory is defined by the `GetBaseLogDirectory()` function in `LogManagerConstants.h`. We recommend creating your log directory inside the `Project Persistent Download Dir` folder, which will be present and accessible on both Windows and Android (`<ProjectName>/Saved/PersistentDownloadDir` on Windows or `/sdcard/Android/data/<PackageName>/files` on Android). If you want, for example, to rename the directory "PedestrianLogs" : 
 
 ```cpp
 	inline FString GetBaseLogDirectory() {
@@ -152,6 +152,27 @@ The logs directory is defined by the `GetBaseLogDirectory()` function in `LogMan
 		return FPaths::Combine(FPaths::ProjectPersistentDownloadDir(), "PedestrianLogs/");
 	}
 ```
+
+**What are LogBufferConfig and GetBufferConfig() ?**
+
+The `LogBufferConfig` structure and the `GetBufferConfig` function provide access, for each platform, to settings regarding the size and number of buffers used by LogManager to store data awaiting writing, the size of the queue (preferably equal to the number of buffers), and the size of the write cache used by JsonFileWriter. Unless you have a specific need, you can keep the default settings.
+
+```cpp
+	inline LogBufferConfig GetBufferConfig()
+	{ 
+#if PLATFORM_WINDOWS
+		return { 16ull * 1024ull * 1024ull, 8, 8, 256 * 1024 }; //	16 MB buffer, 8 buffers, queue capacity of 8, 256 KB write cache
+#elif PLATFORM_LINUX
+		return { 16ull * 1024ull * 1024ull, 8, 8, 256 * 1024 };	
+#elif PLATFORM_LINUX
+#elif PLATFORM_ANDROID
+		return { 3ull * 1024ull * 1024ull, 8, 8, 256 * 1024 }; //	3 MB buffer
+#else
+		return { 3ull * 1024ull * 1024ull, 8, 8, 256 * 1024 };
+#endif
+	}
+```
+
 ---
 
 ## Step 3 — Define Your Experimental Conditions in `LogManagerConstants.h`
@@ -194,7 +215,7 @@ For each event you defined in Step 2, add one `UFUNCTION` declaration. The patte
 
 ```cpp
 UFUNCTION(BlueprintCallable, meta = (DisplayName = "Your Display Name"), Category = "LOGLibrary")
-static void WriteLog_YourEventName(float gameTime, /* your parameters here */);
+static bool WriteLog_YourEventName(float gameTime, /* your parameters here */);
 ```
 
 **Rules for parameters:**
@@ -215,7 +236,7 @@ static void WriteLog_YourEventName(float gameTime, /* your parameters here */);
  * experimental parameters: participant ID, condition, agent side, and audio calibration data.
  */
 UFUNCTION(BlueprintCallable, meta = (DisplayName = "XP Start"), Category = "LOGLibrary")
-static void WriteLog_XPStart(float gameTime, int64 userId, ESetting currentSetting,
+static bool WriteLog_XPStart(float gameTime, int64 userId, ESetting currentSetting,
                               FString npcSide, float ambientVolume,
                               float minVolume, float maxVolume,
                               float playerMedianWalkSpeed, float umansTimeStep);
@@ -225,7 +246,7 @@ static void WriteLog_XPStart(float gameTime, int64 userId, ESetting currentSetti
  * Intended to be called every frame or at a fixed frequency (e.g. 20 Hz).
  */
 UFUNCTION(BlueprintCallable, meta = (DisplayName = "Player Infos"), Category = "LOGLibrary")
-static void WriteLog_PlayerInfos(float gameTime, float umansStartTime, int32 simulationStep,
+static bool WriteLog_PlayerInfos(float gameTime, float umansStartTime, int32 simulationStep,
                                   FVector2D direction2D,
                                   FVector headLocation, FVector headRotation, FVector headVelocity,
                                   FVector handLLocation, FVector handLRotation,
@@ -236,7 +257,7 @@ static void WriteLog_PlayerInfos(float gameTime, float umansStartTime, int32 sim
  * Intended to be called every frame or at a fixed frequency (e.g. 20 Hz).
  */
 UFUNCTION(BlueprintCallable, meta = (DisplayName = "NPC Infos"), Category = "LOGLibrary")
-static void WriteLog_NpcInfos(float gameTime, float umansStartTime, int32 simulationStep,
+static bool WriteLog_NpcInfos(float gameTime, float umansStartTime, int32 simulationStep,
                                FVector2D direction2D,
                                FVector location3D, FVector rotation3D, FVector velocity3D,
                                float soundVolume, bool isOccluded,
@@ -247,7 +268,7 @@ static void WriteLog_NpcInfos(float gameTime, float umansStartTime, int32 simula
  * Intended to be called every frame or at a fixed frequency (e.g. 20 Hz).
  */
 UFUNCTION(BlueprintCallable, meta = (DisplayName = "Eye Tracking"), Category = "LOGLibrary")
-static void WriteLog_EyeTracking(float gameTime, float umansStartTime, int32 simulationStep,
+static bool WriteLog_EyeTracking(float gameTime, float umansStartTime, int32 simulationStep,
                                   FVector gazeOrigin, FVector gazeDirection,
                                   FString focusObject, FString focusObjectSide);
 
@@ -256,7 +277,7 @@ static void WriteLog_EyeTracking(float gameTime, float umansStartTime, int32 sim
  * The presence of this event in the file confirms the trial ended normally.
  */
 UFUNCTION(BlueprintCallable, meta = (DisplayName = "XP End"), Category = "LOGLibrary")
-static void WriteLog_XPEnd(float gameTime);
+static bool WriteLog_XPEnd(float gameTime);
 ```
 
 > **What is `UFUNCTION(BlueprintCallable, ...)`?**
@@ -271,32 +292,30 @@ Open `LogManagerBPFunctionLibrary.cpp`. This is where you specify exactly what d
 Every function follows the same pattern — here is the template to understand before writing your own:
 
 ```cpp
-void ULogManagerBPFunctionLibrary::WriteLog_YourEvent(float gameTime, /* parameters */)
+bool ULogManagerBPFunctionLibrary::WriteLog_YourEvent(float gameTime, /* parameters */)
 {
     // nbFields = the number of top-level key-value pairs you will write
-    if (FLogManagerModule::Get().BeginLogEntry(EEvent::YOUR_EVENT, gameTime, nbFields)) {
+    if (!FLogManagerModule::Get().BeginLogEntry(EEvent::YOUR_EVENT, gameTime, nbFields)) return false;
 
-        // --- Write your data fields here ---
-        FLogManagerModule::Get().AddFloatData("MyFloat", myFloatValue);
-        FLogManagerModule::Get().AddBoolData("MyBool", myBoolValue);
-        FLogManagerModule::Get().AddStringData("MyString", myStringValue);
+    // --- Write your data fields here ---
+    if (!FLogManagerModule::Get().AddFloatData(myFloatValue, ("MyFloat") return false;
+    if (!FLogManagerModule::Get().AddBoolData(myBoolValue, ("MyBool") return false;
+    if (!FLogManagerModule::Get().AddStringData(myStringValue, ("MyString") return false;
 
-        // For a nested object (e.g. a 3D vector), use AddComposedData:
-        FLogManagerModule::Get().AddComposedData("MyVector", 3); // 3 sub-fields follow
-            FLogManagerModule::Get().AddFloatData("x", myVector.X);
-            FLogManagerModule::Get().AddFloatData("y", myVector.Y);
-            FLogManagerModule::Get().AddFloatData("z", myVector.Z);
+    // For a nested object (e.g. a 3D vector), use AddComposedData:
+    if (!FLogManagerModule::Get().AddComposedData(3, "MyVector")) return false; // 3 sub-fields follow
+    if (!FLogManagerModule::Get().AddFloatData(myVector.X, "x")) return false;
+    if (!FLogManagerModule::Get().AddFloatData(myVector.Y, "y")) return false;
+    if (!FLogManagerModule::Get().AddFloatData(myVector.Z, "z")) return false;
 
-        // Always end with this — never forget it!
-        FLogManagerModule::Get().FinalizeConfigOrLogEntry();
-    }
+    // if no error occurs: return true
+    return true;
 }
 ```
 
 **Key rules:**
 - `nbFields` must match exactly the number of `Add*Data` and `AddComposedData` calls at the top level. A nested object (`AddComposedData`) counts as **one** top-level field.
-- Always call `FinalizeConfigOrLogEntry()` at the end, even if something went wrong. It releases an internal lock.
-- The indentation under `AddComposedData` is purely visual — it helps you count sub-fields but has no effect on the code.
+- Each call to `FLogManagerModule` is enclosed in an `if (!...) return false;` statement to ensure that any failure is immediately reported: this makes debugging easier.
 
 ---
 
@@ -307,23 +326,22 @@ A critical concept to understand before writing any implementation: **the plugin
 The diagram below shows the full lifecycle of a log file across one trial:
 
 ```
-WriteLog_XPStart()          WriteLog_PlayerInfos()       WriteLog_XPEnd()
-       │                    WriteLog_NpcInfos()                  │
-       │                    WriteLog_EyeTracking()               │
-       ▼                           ▼                             ▼
- ┌──────────────┐          ┌───────────────────┐         ┌─────────────────┐
- │ OpenNewFile  │          │  BeginLogEntry()  │         │ BeginLogEntry() │
- │ BeginEntry   │──────────│  Add*Data() ...   │── ... ──│ Finalize()      │
- │ Add*Data()   │          │  Finalize()       │         │ CloseFile()     │
- │ Finalize()   │          └───────────────────┘         └─────────────────┘
- └──────────────┘
-  File is open here                                        File is closed here
+WriteLog_XPStart()     WriteLog_PlayerInfos()       WriteLog_XPEnd()
+       │               WriteLog_NpcInfos()                  │
+       │               WriteLog_EyeTracking()               │
+       ▼                      ▼                             ▼
+ ┌────────────────┐     ┌───────────────────┐         ┌─────────────────┐
+ │ OpenNewFile    │     │  BeginLogEntry()  │         │ BeginLogEntry() │
+ │ BeginLogEntry()│─────│  Add*Data() ...   │── ... ──│ CloseFile()     │
+ │ Add*Data()     │     └───────────────────┘         └─────────────────┘
+ └────────────────┘                           
+File is open here                                   File is closed here
 ```
 
 **What happens in `WriteLog_XPStart` — opening the file:**
 
 ```cpp
-void ULogManagerBPFunctionLibrary::WriteLog_XPStart(...)
+bool ULogManagerBPFunctionLibrary::WriteLog_XPStart(...)
 {
     // ① Get the current date and time from the system clock
     FDateTime date = FDateTime::Now();
@@ -346,14 +364,13 @@ void ULogManagerBPFunctionLibrary::WriteLog_XPStart(...)
     // ③ Actually create and open the file on disk.
     //    If this fails (e.g. the LOGS/ directory does not exist or is read-only),
     //    the function stops here — return prevents writing to a null file handle.
-    if (!FLogManagerModule::Get().OpenNewJSonFile(filepath)) return;
+    if (!FLogManagerModule::Get().OpenNewJSonFile(filepath)) return false;
 
     // ④ The file is now open. Write the XP_START event as the first entry.
     //    All subsequent WriteLog_* calls during this trial will append to this same file.
-    if (FLogManagerModule::Get().BeginLogEntry(EEvent::XP_START, gameTime, 7)) {
-        // ... Add*Data calls ...
-        FLogManagerModule::Get().FinalizeConfigOrLogEntry();
-    }
+    if (!FLogManagerModule::Get().BeginLogEntry(EEvent::XP_START, gameTime, 7)) return false;
+    // ... Add*Data calls ...
+    return true;
 }
 ```
 
@@ -369,25 +386,49 @@ void ULogManagerBPFunctionLibrary::WriteLog_XPStart(...)
 void ULogManagerBPFunctionLibrary::WriteLog_XPEnd(float gameTime)
 {
     // ① Write the XP_END event with no data fields (nbFields = 0).
-    //    Its sole purpose is to act as a completion marker:
+    //   Its sole purpose is to act as a completion marker:
     //    if the file ends with XP_END, the trial finished normally.
     //    If the file ends with another event, the trial was interrupted.
-    if (FLogManagerModule::Get().BeginLogEntry(EEvent::XP_END, gameTime, 0)) {
-        FLogManagerModule::Get().FinalizeConfigOrLogEntry();
-    }
+    if (!FLogManagerModule::Get().BeginLogEntry(EEvent::XP_END, gameTime, 0)) return false;
 
-    // ② Flush all buffered data to disk and close the file.
+    // ② Tells LogManager that the file is complete and should be closed. 
+    //   There may be a brief delay while the last pending data is written; the file is then closed.
     //    After this call, the file is complete and no more entries can be added.
     //    The next trial will open a new file when WriteLog_XPStart is called again.
-    FLogManagerModule::Get().FlushAndCloseJSonFile();
+    if (!FLogManagerModule::Get().CloseJSonFile()) return false;
+	return true;
 }
 ```
 
-> **Why call `FlushAndCloseJSonFile()` outside the `if` block?**
-> The `if (BeginLogEntry(...))` guard only controls whether the event is written. The file must always be closed at the end of a trial, regardless of whether the final event write succeeded. Placing `FlushAndCloseJSonFile()` outside the `if` guarantees the file is never left open, even if `BeginLogEntry` failed.
+> **Why is there a small delay before close?**
+> For performance reasons, the plugin stores logs in small buffers. Each time a buffer is full, it is sent to LogManager. LogManager runs in parallel with Unreal to write the log lines to the specified file on disk. When the end of the file is reached, the last small buffer is sent to LogManager so it can append it to the file before closing it. This final operation may take a few seconds. 
 
-> **What does "flush" mean?**
-> For performance reasons, operating systems often keep file writes in a memory buffer rather than writing them to disk immediately. "Flushing" forces all buffered data to be written to disk right now. Without an explicit flush, a crash or power loss at the end of a trial could result in a partially written or empty file on disk.
+### Managing the closure delay to keep the user waiting
+
+LogManager is designed to operate asynchronously and record logs as they occur. Even with a very high log load (5,000 log entries per frame i.e. 300,000 log lines per second at 60 FPS), LogManager does not suffer from a “backlog” issue (a significant delay when closing the application due to deferred writing of log lines). However, to ensure that the user does not become impatient if LogManager takes a few seconds to finish writing the current log file, two functions are provided to display a loading indicator to keep the user waiting.
+
+* **`RequestShutdown`**: This function requests that LogManager shut down. Any data awaiting writing is then written to the current file. The file is automatically closed before LogManager shuts down.
+* **`IsShutdownFinished`**: This function allows you to query the plugin to determine whether LogManager has finished its work. You can use this function to check LogManager’s status at regular intervals to display a spinner or a message asking the user to wait before the game shuts down.
+
+**Warnings:**
+-  Abruptly shutting down the application may result in the loss of log data. If `IsShutdownFinished` returns `true` before the game is shut down —such as when calling `Quit Game` or a similar function— this ensures that all pending data will be written successfully. Note that LogManager is designed to write log data as it is generated and to minimize data loss in the event of an abrupt shutdown or crash.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 ---
 
@@ -641,8 +682,7 @@ The fields `event`, `gameTime`, `unixTimeSeconds`, `unixTimeMilliseconds`, and `
 | Mistake | Symptom | Fix |
 |---|---|---|
 | `nbFields` does not match the number of `Add*Data` calls | Corrupted or truncated JSON | Count carefully: each `AddComposedData` is 1 field, regardless of how many sub-fields follow |
-| Forgetting `FinalizeConfigOrLogEntry()` | All subsequent writes are silently blocked | Always call it, even inside an `if` branch that returns early |
-| Calling `WriteLog_XPEnd` without a prior `WriteLog_XPStart` | Crash or write to a null file handle | Always open a file before writing to it |
+| Calling `WriteLog_XPEnd` without a prior `WriteLog_XPStart` | Nothing written, reported error | Always open a file before writing to it |
 | Renaming `EEvent` or `ESetting` | Compilation errors across the whole plugin | Only change the *values* inside the enum, never the enum name or type |
 | Using `//` comments in the `.h` instead of `/** */` | Comments invisible in generated Doxygen documentation | Use `/** ... */` for all documentation comments |
 | Missing `Count` sentinel in `ESetting` | `CreateNewConfigFile` cycles incorrectly | Always keep `Count UMETA(Hidden)` as the last value of `ESetting` |
@@ -665,4 +705,4 @@ The fields `event`, `gameTime`, `unixTimeSeconds`, `unixTimeMilliseconds`, and `
 
 ---
 
-*This tutorial was written for the LogManager Plugin — Copyright © 2025 AIPIC Team, Research Center of Saint-Cyr Coetquidan. Licensed under CC BY-NC 4.0.*
+*This tutorial was written for the LogManager Plugin — Copyright © 2026 AIPIC Team, Research Center of Saint-Cyr Coetquidan. Licensed under CC BY-NC 4.0.*

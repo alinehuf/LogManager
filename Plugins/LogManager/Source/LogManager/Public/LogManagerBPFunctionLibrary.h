@@ -69,7 +69,7 @@ class LOGMANAGER_API ULogManagerBPFunctionLibrary : public UBlueprintFunctionLib
 
 public:
 	UFUNCTION(BlueprintCallable)
-	static void RequestShutdown();
+	static bool RequestShutdown();
 
 	UFUNCTION(BlueprintPure)
 	static bool IsShutdownFinished();
@@ -187,4 +187,7 @@ public:
 
 	UFUNCTION(BlueprintCallable, meta = (DisplayName = "Performance test with UE_LOG"), Category = "LOGLibrary")
 	static void WriteLog_Perf_UE_LOG(float gameTime, int logPerFrame, float deltaTime, int logNum);
+	
+	UFUNCTION(BlueprintCallable, meta = (DisplayName = "Performance test Get Log Benchmark Mode"), Category = "LOGLibrary")
+	static bool GetLogBenchmarkMode(bool& uniqTest, bool& withPlugin, int& logPerFrame, float& testDuration);
 };

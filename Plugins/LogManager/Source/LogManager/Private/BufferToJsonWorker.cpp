@@ -27,8 +27,10 @@ uint32 BufferToJsonWorker::Run()
         {
             WriteBufferToJSon();
         } 
-        if (bShutdownRequested)
+        if (bShutdownRequested) {
+			jsonWriter.Close(); // in case the file was not closed properly before shutdown
             break;
+        }
         somethingToDoEvent->Wait();
     }
 

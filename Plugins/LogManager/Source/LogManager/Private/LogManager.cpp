@@ -25,7 +25,6 @@ bool LogManager::Init(const LogManagerConstants::LogBufferConfig& Config)
     // create the worker thread that will handle writing buffers to JSON files
     worker = MakeUnique<BufferToJsonWorker>(*buffersFree, *buffersFull, Config.writeCacheSize);
     thread.Reset(FRunnableThread::Create(worker.Get(), TEXT("BufferToJsonWorker")));
-    UE_LOG(LogManagerMsg, Error, TEXT("LogManager: thread created with worker"));
     return true;
 }
 

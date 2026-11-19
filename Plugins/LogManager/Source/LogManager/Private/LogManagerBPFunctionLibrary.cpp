@@ -38,7 +38,7 @@
 #include "LogManagerModule.h"
 #include "LogManagerConstants.h"
 
-void ULogManagerBPFunctionLibrary::RequestShutdown() {
+bool ULogManagerBPFunctionLibrary::RequestShutdown() {
 	FLogManagerModule::Get().RequestShutdown();
 }
 
@@ -98,7 +98,7 @@ bool ULogManagerBPFunctionLibrary::WriteLog_XPStop(float gameTime)
 bool ULogManagerBPFunctionLibrary::CreateNewConfigFile(int64 previousUserId, ESetting previousSetting, int64& nextId, ESetting& nextSetting) {
 	FDateTime date = FDateTime::Now();
 	FString error;
-	// Derive the next participant ID from the previous one (via the shared library)
+	// Derive the next participant ID from the previous one
 	nextId = FLogManagerModule::Get().GetNextID(previousUserId);
 	// Cycle to the next setting in the ESetting enum sequence (wraps around using Count)
 	nextSetting = static_cast<ESetting>((static_cast<uint8>(previousSetting) + 1) % static_cast<uint8>(ESetting::Count));
@@ -296,3 +296,34 @@ void ULogManagerBPFunctionLibrary::WriteLog_Perf_UE_LOG(float gameTime, int logP
 	}
 }
 
+bool ULogManagerBPFunctionLibrary::GetLogBenchmarkMode(bool& uniqTest, bool& withPlugin, int& logPerFrame, float& testDuration)
+{
+	FString Mode;
+	bool success = true;
+	uniqTest = true;
+	// mode can be specified via command line argument -LogBenchmark=LogManager or -LogBenchmark=UE_LOG
+	if (FParse::Value(FCommandLine::Get(), TEXT("LogBenchmark="), Mode))
+	{
+		UE_LOG(LogManagerMsg, Warning, TEXT("LogBenchmark mode specified: %s"), *Mode);
+		if (Mode.Equals(TEXT("LogManager"), ESearchCase::IgnoreCase)) withPlugin = true;
+		else if (Mode.Equals(TEXT("UE_LOG"), ESearchCase::IgnoreCase)) withPlugin = false;
+	}
+	else {
+		success = false;
+		UE_LOG(LogManagerMsg, Warning, TEXT("Invalid LogBenchmark mode specified: %s. Valid options are 'LogManager' or 'UE_LOG'."), *Mode);
+	}
+	// Number of log entries per frame can be specified via command line argument LogPerFrame=<number>
+	if (!FParse::Value(FCommandLine::Get(), TEXT("LogPerFrame="), logPerFrame))
+	{
+		uniqTest = false;
+		UE_LOG(LogManagerMsg, Warning, TEXT("Invalid LogPerFrame value specified. A group of tests will be done."));
+	} else UE_LOG(LogManagerMsg, Warning, TEXT("LogPerFrame value specified: %d"), logPerFrame);
+	// Test duration can be specified via command line argument TestDuration=<seconds>
+	if (!FParse::Value(FCommandLine::Get(), TEXT("TestDuration="), testDuration))
+	{
+		uniqTest = false;
+		UE_LOG(LogManagerMsg, Warning, TEXT("Invalid TestDuration value specified. A group of tests will be done."));
+	}
+	else UE_LOG(LogManagerMsg, Warning, TEXT("TestDuration value specified: %f"), testDuration);
+	return success;
+}

@@ -7,16 +7,17 @@
 
 **LogManager** is a plugin that enables asynchronous logging during a simulation in Unreal Engine in the form of JSON files. The goal is to provide a tool for researchers who want to log a large amount of data during an experiment without slowing down Unreal’s frame rate.
 
-The plugin can be integrated into a project built for Windows or Android. The provided sample project demonstrates how to use the plugin in an experiment deployed either on a Windows PC or in a Meta Quest 3 VR headset.
+The plugin is cross-platform but has only been extensively tested on Windows and Android (Meta Quest 3, Vive Focus). Please share your experience on other platforms with the developers (to confirm that it works or to report any issues). 
+The provided sample project demonstrates how to use the plugin in an experiment deployed either on a Windows PC or in a Meta Quest 3 VR headset.
 
-The core of the plugin is a library written in C. The library offers a set of generic functions and is intentionally very flexible to allow you to adapt it to the needs of your experiment. 
+The core of the plugin is an Unreal module written in C++. The module offers a set of generic functions and is intentionally very flexible to allow you to adapt it to your needs. A function library allows you to develop your own custom functions (starting an XP, saving information, ending an XP) based on the needs of your experiment. 
 
 ## 🚀 Getting Started
 
 The LogManagerDemo project is a **demonstration** of how to use LogManager.
 Open the Unreal project by clicking on the .uproject file. The system will prompt you to compile the plugins (LogManager and the MetaXR plugin for Meta Quest 3) as well as the project's source code: accept, and the project will launch. 
 If you don't have a Meta Quest 3, you can test the project in the Unreal Editor on PC or by packaging the project for Windows (Platforms>Windows>Package Project). 
-The project is based on the Unreal 5.6 VR Template and all modifications are in the `Content/LogTestBlueprints/` and `Content/VRTemplate/Blueprint/` directories. See below for details on the changes.
+The project is based on the Unreal 5.6 VR Template and all modifications are in the `Content/PerformanceTest`, `Content/LogTestBlueprints/` and `Content/VRTemplate/Blueprint/` directories. See below for details on the changes.
 
 ## 🧩 Customization
 
@@ -75,7 +76,6 @@ The user can move inside a U-shaped environment. Three experimental conditions a
 
 At the center of the corridor, the user can interact with **8 cubes** placed on a table.
 
-
 ### User Flow
 
 1. The user creates an **anonymous ID**
@@ -83,7 +83,6 @@ At the center of the corridor, the user can interact with **8 cubes** placed on 
 3. A **start questionnaire** is displayed
 4. The user performs the task
 5. A **final questionnaire** is displayed
-
 
 ### Logged Events
 
@@ -158,15 +157,15 @@ This project is based on the Unreal Engine 5.6 VR Template with several modifica
   * Resets player position
 
 #### VR Player Implementations
-* File: `Content/VRTemplate/Blueprint/VRGameMode`
+* File: `Content/VRTemplate/Blueprint/VRPawn`
 * Adds:
   * Left/right click interactions (ClickLeft/ClickRight input actions)
-  * Reset position function (RestToPlayerStart custom event)
-  * Niagara laser pointers for UI interaction (PointerLeftNiagaraSystem/PointerRightNiagaraSystem components)
+  * Reset position function (`ResetToPlayerStart` custom event)
+  * Niagara laser pointers for UI interaction (`PointerLeftNiagaraSystem`/`PointerRightNiagaraSystem` components)
 
 #### First Person Player (PC fallback)
 
-* File: `BP_FirstPersonPlayer`
+* File: `Content/LogTestBlueprints/BP_FirstPersonPlayer`
 * Keyboard movement (AZERTY: ZQSD)
 * Mouse interaction (Left Click):
   * Grab objects
@@ -178,7 +177,7 @@ This project is based on the Unreal Engine 5.6 VR Template with several modifica
 * Logs Grab/Drop event with location & timing
 
 #### Box Collision
-* File: `Content/VRTemplate/Blueprint/BP_BoxCollision`
+* File: `Content/LogTestBlueprints/BP_BoxCollision`
 * Logs player presence (begin/stop overlapp)
 
 #### Arrival Zone
@@ -238,6 +237,7 @@ Each log file contains a list of events:
 * String
 * Boolean
 * Structured data (dictionary)
+* Unstructured data (list of values)
 
 ### Examples
 config.json (config file)
@@ -264,8 +264,6 @@ config.json (config file)
 {"event":"FINAL_SURVEY","gameTime":26.309431,"unixTimeSeconds":1774287134,"unixTimeMilliseconds":425,"frameCount":1840,"data":{"Answers":{"How many cubes have you manipulated?":"1","Have you thoroughly explored the area?":"false","Do you know where the generated log file is?":"Yes ! I can find le log file in the Saved\PersistentDownloadDir\LOGS directory !"}}},
 {"event":"XP_STOP","gameTime":26.309431,"unixTimeSeconds":1774287134,"unixTimeMilliseconds":425,"frameCount":1840,"data":{}}]
 ```
-
-
 
 ## 📄 License
 
@@ -294,19 +292,9 @@ Commercial use is strictly prohibited, including (but not limited to):
 
 #### 🔒 Redistribution Restrictions
 
-* You may **not redistribute** this plugin or its binaries (.dll, .so) as part of another project without permission
+* You may **not redistribute** this plugin as part of another project without permission
 * You may **not resell or sublicense** this software
 * Any public sharing must include proper attribution and a link to this repository
-
-#### 🧩 Third-Party Library
-
-This plugin includes a compiled native library:
-
-* Windows (`.dll`)
-* Android (`.so`)
-
-These binaries are provided **without source code** and are covered by the same license terms.
-They may not be extracted, reused, or redistributed outside the scope of this project.
 
 #### 🧠 Academic Use
 
@@ -327,5 +315,4 @@ This software is provided *"as is"*, without warranty of any kind.
 
 ## Planned future developments
 
-* Access to the library source code (.dll, .so): included in the Unreal plugin folder for recompilation with the project. 
-* Addition of MacOS and Linux versions of the library to enable packaging for those platforms. 
+* Advanced graphic user interface to facilitate use for non developpers. 

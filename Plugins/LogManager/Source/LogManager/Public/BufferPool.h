@@ -11,7 +11,7 @@ struct LogBuffer
     uint32 size = 0;
     uint32 offset = 0;
 }; 
-static enum LogType { T_UNKNOWN = 0, T_NUMBER = 1, T_STRING = 2, T_BOOLEAN = 3, T_COMPOSED = 4, T_ARRAY = 5, T_NEWLOGFILE = 7, T_CLOSELOGFILE = 8 };
+enum LogType { T_UNKNOWN = 0, T_NUMBER = 1, T_STRING = 2, T_BOOLEAN = 3, T_COMPOSED = 4, T_ARRAY = 5, T_NEWLOGFILE = 7, T_CLOSELOGFILE = 8 };
 
 /* BufferPool class manages a pool of pre-allocated LogBuffer objects for efficient reuse. */
 class BufferPool
