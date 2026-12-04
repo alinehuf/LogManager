@@ -1,57 +1,52 @@
-// =============================================================================
-// LogManager.h
-// LogManager Plugin for Unreal Engine 5
+// Copyright (C) 2026 [Your Name] <https://github.com/[you]/[repo]>
+// SPDX-License-Identifier: GPL-3.0-only
 //
-// Copyright (c) 2025 AIPIC Team, Research Center of Saint-Cyr Coetquidan
-// All rights reserved.
+// This file is part of LogManager.
 //
-// This file is part of the LogManager Plugin, licensed under the
-// Creative Commons Attribution-NonCommercial 4.0 International License
-// (CC BY-NC 4.0) with additional terms for software usage.
+// LogManager is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, version 3 of the License.
 //
-// You are free to:
-//   - Share: copy and redistribute the material in any medium or format
-//   - Adapt: remix, transform, and build upon the material
+// LogManager is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
 //
-// Under the following terms:
-//   - Attribution: You must give appropriate credit to the AIPIC Team,
-//     Research Center of Saint-Cyr Coetquidan, provide a link to the license,
-//     and indicate if changes were made.
-//   - NonCommercial: You may not use the material for commercial purposes.
-//
-// Additional Terms for Software Usage:
-//   - This plugin may be integrated into Unreal Engine projects for research,
-//     educational, and non-commercial purposes only.
-//   - Any derivative work or project using this plugin must retain this header
-//     and provide attribution in accompanying documentation.
-//   - Redistribution of this plugin, modified or unmodified, must preserve
-//     this license header and must not be sold or sublicensed.
-//
-// Full license text: https://creativecommons.org/licenses/by-nc/4.0/legalcode
-//
-// For commercial licensing inquiries, contact:
-//   AIPIC Team - Research Center of Saint-Cyr Coetquidan
-// =============================================================================
+// You should have received a copy of the GNU General Public License
+// along with LogManager. If not, see <https://www.gnu.org/licenses/>.
 
 /**
- * @file LogManager.h
- * @brief Declaration of the FLogManagerModule class and helper functions.
+ * @file LogManagerModule.h
+ * @brief Declaration of the FLogManagerModule class (module entry point) and of the enum/string helpers.
  *
- * FLogManagerModule is the core UE5 module of the LogManager plugin. It acts as
- * a bridge between Unreal Engine and a third-party C shared library (liblogmanager),
- * which handles the actual JSON file writing. The module is implemented as a singleton
- * accessible via FLogManagerModule::Get().
+ * FLogManagerModule is the core Unreal Engine module of the LogManager plugin. It owns the logging core
+ * (class LogManager), which serializes log entries into pre-allocated buffers that a dedicated writer
+ * thread converts into JSON files (see LogManager.h for the architecture). The module is implemented as a
+ * singleton accessible through FLogManagerModule::Get().
  *
  * Responsibilities:
- *   - Loading and unloading the shared library (DLL/SO) at module startup/shutdown
- *   - Resolving all function entry points from the shared library
- *   - Exposing a high-level API for opening/closing JSON log files, writing log entries,
- *     and appending typed key-value data fields
- *   - Providing utilities to load and query a JSON configuration file
+ *   - Starting the logging core (StartLogging(), which also creates the log directory) and shutting it
+ *     down cleanly (StopLogging(): all pending entries are written). ULogManagerSubsystem does this for each game
+ *     session, so the core only exists while a session is running, not for the whole life of the module
+ *     (which, in the editor, is the life of the editor).
+ *   - Exposing a high-level API to open/close JSON log files, to start log entries and to append typed
+ *     key-value fields, converting Unreal types (FString, enums) to the plain C strings used by the core.
+ *   - Providing utilities to load a JSON configuration file and to query its fields.
  *
- * The module is used exclusively through the Blueprint Function Library
- * (ULogManagerBPFunctionLibrary), which provides Blueprint-accessible wrappers
- * for all logging operations.
+ * The module is used through the Blueprint Function Library (ULogManagerBPFunctionLibrary), which provides
+ * Blueprint-accessible wrappers for all logging operations.
+ *
+ * Threading: the logging API follows the single-producer rule of LogManager. It must be called from one
+ * thread at a time (the game thread, in practice).
+ * 
+ * To preserve performance, the state of the logging core is checked only at the entry points, not for every field:
+ *   - OpenNewJSonFile() starts the core if needed (StartLogging()), then checks that it is active;
+ *   - BeginLogEntry(), BeginConfigData() and CloseJSonFile() only check that the core exists (this avoids a crash
+ *     when they are called outside a session, i.e. before StartLogging() or after StopLogging());
+ *   - the Add*Data() functions and GetNextID() check nothing: they assume that the core exists, which is the case
+ *     when they are called after one of the functions above has succeeded.
+ * After a shutdown request, writes are still accepted as long as buffers are available, but they never reach a file
+ * (the writer thread is stopping).
  */
 
 #pragma once
@@ -69,32 +64,40 @@
 // ----------------------------------------------------------------------------------------
 
 /**
- * Converts an EEvent enum value to its string representation.
- * Used when writing the event type field in JSON log entries.
+ * Converts an EEvent enum value to its string representation (using Unreal reflection).
+ * Used when writing the "event" field of JSON log entries.
  *
  * @param event  The EEvent value to convert.
- * @return       The name string of the enum value, or "?" if the enum is invalid.
+ * @return       The name of the enumerator, or "?" if the enum metadata is unavailable.
  */
 FString eventToString(EEvent event);
 
 /**
- * Converts an ESetting enum value to its string representation.
- * Used when writing the experiment setting field in log and config files.
+ * Converts an ESetting enum value to its string representation (using Unreal reflection).
+ * Used when writing the experiment setting in log file names, log entries and the config file.
  *
  * @param setting  The ESetting value to convert.
- * @return         The name string of the enum value, or "?" if the enum is invalid.
+ * @return         The name of the enumerator, or "?" if the enum metadata is unavailable.
  */
 FString settingToString(ESetting setting);
 
 /**
- * Converts a C-string to its corresponding ESetting enum value.
- * Used when reading the setting field back from a JSON config file.
- * Falls back to the first enum value (index 0) if the string is null or unrecognized.
+ * Converts a C string back to the corresponding ESetting enum value (inverse of settingToString()).
+ * Used when reading the setting back from the JSON config file.
+ * Falls back to the first enumerator (value 0) if the string is null or unrecognized, or if the enum
+ * metadata is unavailable.
  *
- * @param str  A null-terminated C-string matching an ESetting enum name.
- * @return     The matching ESetting value, or the default (index 0) if not found.
+ * @param str  A null-terminated UTF-8 string holding an ESetting enumerator name.
+ * @return     The matching ESetting value, or the default (value 0) if not found.
  */
 ESetting stringToSetting(const char* str);
+
+/** Check participant ID: it must be the decimal text of an unsigned 64-bit integer 
+ * (digits only, no sign, no leading zeros). 
+ * @param Id The participant ID (uint64) as a FString
+ * @return   True if Id is valid
+ * */
+bool IsValidParticipantId(const FString& Id);
 
 // ----------------------------------------------------------------------------------------
 
@@ -102,209 +105,253 @@ ESetting stringToSetting(const char* str);
 /**
  * FLogManagerModule
  *
- * Main module class for the LogManager plugin. Manages the lifecycle of the
- * third-party logging shared library and exposes its functionality to the rest
- * of the plugin via a clean C++ API.
+ * Main module class of the LogManager plugin. Manages the lifecycle of the logging core and exposes its
+ * functionality to the rest of the plugin through a C++ API that uses Unreal types.
  *
- * This class is a singleton: use FLogManagerModule::Get() to access it.
- * Do not instantiate it directly.
+ * This class is a singleton managed by the engine's module manager: use FLogManagerModule::Get() to access
+ * it and do not instantiate it directly.
  *
  * Architecture overview:
- *   - The module loads a platform-specific shared library (liblogmanager) at startup.
- *   - All logging operations are delegated to function pointers resolved from that library.
- *   - The library handles thread safety internally via lock/unlock mechanisms.
- *   - Log data is written as JSON arrays to timestamped files in the LOGS/ directory.
+ *   - StartLogging() creates the log directory and a LogManager instance (once per game session).
+ *   - LogManager formats every field into a pre-allocated buffer on the calling thread (no disk access, no
+ *     allocation) and a dedicated writer thread turns the buffers into JSON files in the LOGS/ directory.
+ *   - The producer side is not thread-safe: log from one thread at a time.
  *
- * Typical write sequence for a log entry:
- *   1. OpenNewJSonFile()        — create and open a new JSON log file
- *   2. BeginLogEntry()          — lock the write buffer and start a new JSON event object
- *   3. Add*Data() calls         — append typed key-value fields to the current entry
- *   4. FinalizeConfigOrLogEntry() — finalize the entry and release the write lock
- *   5. FlushAndCloseJSonFile()  — flush and close the current file
+ * Typical write sequence for a log file (the logging core must be running: see StartLogging()):
+ *   1. OpenNewJSonFile()          - ask the writer thread to create and open a new JSON log file
+ *   2. BeginLogEntry()            - start a new log entry (a JSON object with a standard header)
+ *   3. Add*Data() calls           - append the typed key-value fields of the entry
+ *   4. Repeat steps 2 and 3 for each entry
+ *   5. CloseJSonFile()            - terminate the file and hand the pending data over to the writer thread
+ *
+ * The config file (config.json) follows the same pattern, with BeginConfigData() instead of BeginLogEntry().
  */
 class FLogManagerModule : public IModuleInterface
 {
 public:
-    /**
-     * Returns the singleton instance of this module.
-     * Equivalent to FModuleManager::LoadModuleChecked<FLogManagerModule>("LogManager").
-     *
-     * @return Reference to the active FLogManagerModule instance.
-     */
+        /**
+         * Returns the singleton instance of this module.
+         * Equivalent to FModuleManager::LoadModuleChecked<FLogManagerModule>("LogManager").
+         *
+         * @return Reference to the active FLogManagerModule instance.
+         */
     static FLogManagerModule& Get();
 
-    /** Called by Unreal Engine when the module is loaded. Triggers Init(). */
+        /** Called by Unreal Engine when the module is loaded. It does not start the logging core: this is done for each
+         * game session by StartLogging() (see ULogManagerSubsystem). */
     virtual void StartupModule() override;
 
-    /** Called by Unreal Engine when the module is unloaded. Triggers Shutdown(). */
+        /** Called by Unreal Engine when the module is unloaded: calls StopLogging() (a safety net: the core is normally
+         * already stopped at the end of the game session) and destroys the logging core. */
     virtual void ShutdownModule() override;
 
-    /**
-     * Requests the logging library to begin its shutdown process.
-     * This is asynchronous; use IsShutdownFinished() to check completion.
-     */
+        /** Starts the logging core (buffers + writer thread) if it is not running. Safe to call repeatedly. 
+         * Also creates the log directory if it does not exist. If a previous core is still shutting down, the call
+         * blocks until its writer thread has terminated, then starts a new one.
+         * @return True if the core is running on return. */
+    bool StartLogging();
+
+        /** Shuts the logging core down cleanly and blocks until the writer thread has terminated. Safe to call repeatedly. 
+         * Requests the shutdown (see RequestShutdown()), waits for the writer thread (polling every 100 ms), then
+         * destroys the core, which frees its buffers.
+         * @return True if the core is stopped on return; false if the shutdown request could not be issued
+         *         (the core then keeps running). */
+    bool StopLogging();
+
+        /**
+         * Requests the logging core to begin its shutdown process: pending data is handed over to the writer
+         * thread, which writes it and terminates. This does not block; use IsShutdownFinished() to check completion.
+         *
+         * Does nothing (and returns true) if the core is not running or if a shutdown was already requested.
+         * @return True if the request was successfully issued (or was not needed), false otherwise.
+         */
     bool RequestShutdown();
-    /**
-     * Checks whether the shutdown process of the logging library has completed.
-     * This is useful to ensure that all pending log entries have been flushed
-     * and the library is safe to unload.
-     *
-     * @return True if shutdown is finished, false if still in progress.
-	 */
+        /**
+         * Checks whether the shutdown process of the logging core has completed, i.e. all pending entries have
+         * been written and the writer thread has stopped.
+         *
+         * @return True if the shutdown is finished (or if no logging core exists), false if it is still in progress.
+         */
     bool IsShutdownFinished() const;
 
-    /**
-     * Creates and opens a new JSON log file at the specified path.
-     * Any previously open file must be closed before calling this.
-     *
-     * @param fileName  Full path of the JSON file to create/open.
-     * @return          True on success, false if the file could not be opened.
-     */
+        /**
+         * Asks the writer thread to create and open a new JSON log file at the specified path (an existing file is
+         * replaced). The operation is asynchronous: the file is created by the writer thread shortly afterwards.
+         * Any previously open file must be closed before calling this.
+         * The logging core is started first if needed (see StartLogging()): after a shutdown request, this call waits
+         * for the old core to stop and starts a new one.
+         *
+         * @param fileName  Full path of the JSON file to create.
+         * @return          True if the request was recorded, false otherwise.
+         */
     bool OpenNewJSonFile(FString& fileName);
 
-    /**
-     * Finalizes, flushes, and closes the currently open JSON log file.
-     * Must be called after all log entries for a session have been written.
-     *
-     * @return True on success, false if the close operation failed.
-     */
+        /**
+         * Asks the writer thread to terminate the JSON array and close the currently open file. The pending data
+         * is handed over to the writer thread immediately. Must be called once all entries of a file have been written.
+         * Fails if the logging core does not exist.
+         *
+         * @return True if the request was recorded, false otherwise.
+         */
     bool CloseJSonFile();
 
-    /**
-     * Begins a new log entry in the currently open JSON file.
-     * Acquires the internal write lock and initializes a new JSON event object.
-     * Must be followed by Add*Data() calls and then FinalizeConfigOrLogEntry().
-     *
-     * @param ename     The event type (EEvent) to associate with this log entry.
-     * @param gameTime  In-game time (in seconds) at the moment of the event.
-     * @param nbFields  Number of key-value fields that will be added to this entry.
-     * @return          True if the entry was successfully started, false otherwise.
-     */
+        /**
+         * Begins a new log entry in the currently open JSON file.
+         *
+         * The entry is a JSON object with six children: "event" (name of ename), "gameTime", the wall-clock time
+         * (seconds and milliseconds), the frame number ("frameCount"), and "data", a nested object that receives the
+         * user fields. It must be followed by exactly nbFields Add*Data() calls (a nested composed/array entry
+         * counts as one); the entry is then closed automatically by the writer thread.
+         *
+         * @param ename     The event type (EEvent) to associate with this log entry.
+         * @param gameTime  In-game time (in seconds) at the moment of the event.
+         * @param nbFields  Number of key-value fields that will be added to the "data" object.
+         * @return          True if the entry header was successfully written, false otherwise (including when the logging core
+         *                  does not exist).
+         */
     bool BeginLogEntry(EEvent ename, float gameTime, int nbFields);
 
-    /**
-     * Begins a new configuration data block in the currently open JSON file.
-     * Used specifically for writing the config.json file (player ID + setting).
-     * Acquires the internal write lock; must be followed by Add*Data() calls
-     * and then FinalizeConfigOrLogEntry().
-     *
-     * @param nbFields  Number of key-value fields that will be added to this config block.
-     * @return          True if the config block was successfully started, false otherwise.
-     */
+        /**
+         * Begins a configuration data block in the currently open JSON file: an anonymous top-level JSON object
+         * without the standard event header. Used to write the config.json file (player ID + setting).
+         * It must be followed by exactly nbFields Add*Data() calls.
+         *
+         * @param nbFields  Number of key-value fields that will be added to this config block.
+         * @return          True if the config block was successfully started, false otherwise (including when the logging core
+         *                  does not exist).
+         */
     bool BeginConfigData(int nbFields);
 
-    /**
-     * Appends a string key-value pair to the current log entry.
-     * Must be called between BeginLogEntry()/BeginConfigData() and FinalizeConfigOrLogEntry().
-     *
-     * @param key    The field name.
-     * @param value  The string value to write.
-     * @return       True on success, false on write failure.
-     */
+        /**
+         * Appends a string key-value pair to the current entry.
+         * Must be called after BeginLogEntry()/BeginConfigData() (or inside a composed/array entry).
+         * The value is converted to UTF-8 (FTCHARToUTF8) and JSON-escaped by the writer thread. The key is converted
+         * with TCHAR_TO_ANSI (characters outside the ANSI range may not be preserved) and is NOT escaped: it must not
+         * contain quotes, backslashes or control characters.
+         *
+         * @param value  The string value to write.
+         * @param key    The field name.
+         * @return       True on success, false on write failure.
+         */
     bool AddStringData(const FString& value, const FString& key = "");
 
-    /**
-     * Appends a signed integer (int) key-value pair to the current log entry.
-     *
-     * @param key    The field name.
-     * @param value  The integer value to write.
-     * @return       True on success, false on write failure.
-     */
+        /**
+         * Appends a signed integer (int) key-value pair to the current entry.
+         *
+         * @param value  The integer value to write.
+         * @param key    The field name.
+         * @return       True on success, false on write failure.
+         */
     bool AddIntData(int value, const FString& key = "");
 
-    /**
-     * Appends a float key-value pair to the current log entry.
-     *
-     * @param key    The field name.
-     * @param value  The float value to write.
-     * @return       True on success, false on write failure.
-     */
+        /**
+         * Appends a float key-value pair to the current entry (written with 6 decimals).
+         *
+         * @param value  The float value to write.
+         * @param key    The field name.
+         * @return       True on success, false on write failure.
+         */
     bool AddFloatData(float value, const FString& key = "");
 
-    /**
-     * Appends a boolean key-value pair to the current log entry.
-     *
-     * @param key    The field name.
-     * @param value  The boolean value to write.
-     * @return       True on success, false on write failure.
-     */
+        /**
+         * Appends a boolean key-value pair to the current entry (written as true or false).
+         *
+         * @param value  The boolean value to write.
+         * @param key    The field name.
+         * @return       True on success, false on write failure.
+         */
     bool AddBoolData(bool value, const FString& key = "");
 
-    /**
-     * Appends an unsigned integer (uint32) key-value pair to the current log entry.
-     *
-     * @param key    The field name.
-     * @param value  The unsigned integer value to write.
-     * @return       True on success, false on write failure.
-     */
+        /**
+         * Appends an unsigned integer (uint32) key-value pair to the current entry.
+         *
+         * @param value  The unsigned integer value to write.
+         * @param key    The field name.
+         * @return       True on success, false on write failure.
+         */
     bool AddUIntData(unsigned int value, const FString& key = "");
 
-    /**
-     * Appends a signed 64-bit integer key-value pair to the current log entry.
-     *
-     * @param key    The field name.
-     * @param value  The signed long long value to write.
-     * @return       True on success, false on write failure.
-     */
+        /**
+         * Appends a signed 64-bit integer key-value pair to the current entry.
+         *
+         * @param value  The signed long long value to write.
+         * @param key    The field name.
+         * @return       True on success, false on write failure.
+         */
     bool AddLongLongData(signed long long value, const FString& key = "");
 
-    /**
-     * Appends an unsigned 64-bit integer key-value pair to the current log entry.
-     * Typically used for player IDs to avoid sign issues with large values.
-     *
-     * @param key    The field name.
-     * @param value  The unsigned long long value to write.
-     * @return       True on success, false on write failure.
-     */
+        /**
+         * Appends an unsigned 64-bit integer key-value pair to the current entry.
+         * Typically used for participant IDs to avoid sign issues with large values.
+         *
+         * @param value  The unsigned long long value to write.
+         * @param key    The field name.
+         * @return       True on success, false on write failure.
+         */
     bool AddULongLongData(unsigned long long value, const FString& key = "");
 
-    /**
-     * Begins a nested JSON object within the current log entry.
-     * The following nbSubPairs calls to Add*Data() will be written as children of this object.
-     * Typically used for structured data like 3D vectors (x, y, z).
-     *
-     * @param key         The field name for the nested object.
-     * @param nbSubPairs  Number of child key-value fields that will follow.
-     * @return            True on success, false on write failure.
-     */
-    bool AddComposedData(unsigned int nbSubPairs, const FString& key = "");
-    bool AddArrayData(unsigned int nbSubPairs, const FString& key = "");
+        /**
+         * Begins a nested JSON object within the current entry.
+         * The following nbSubPairs fields (a nested object or array counts as one) are written as children of
+         * this object, which is closed automatically after the last one. Typically used for structured data
+         * like 3D vectors (x, y, z).
+         *
+         * @param nbSubPairs  Number of child fields that will follow (0 to 255).
+         * @param key         The field name of the nested object.
+         * @return            True on success, false on write failure.
+         */
+    bool AddComposedData(unsigned char nbSubPairs, const FString& key = "");
+        /**
+         * Begins a nested JSON array within the current entry.
+         * The following nbSubPairs fields are written as elements of this array (their keys are ignored), and the
+         * array is closed automatically after the last one.
+         *
+         * @param nbSubPairs  Number of elements that will follow (0 to 255).
+         * @param key         The field name of the array.
+         * @return            True on success, false on write failure.
+         */
+    bool AddArrayData(unsigned char nbSubPairs, const FString& key = "");
 
-    /**
-     * Generates the next unique player/session ID based on the previous one.
-     * Delegates to the shared library's getNextID function.
-     *
-     * @param OriginalId  The previous player ID.
-     * @return            A new unique ID derived from OriginalId.
-     */
-     long long GetNextID(long long OriginalId);
+         /**
+          * Derives the next unique participant/session ID from the previous one.
+          * Delegates to LogManager::GetNextID(): the result is a deterministic pseudo-random 64-bit value
+          * (SplitMix64), not a sequential increment. An empty OriginalId is accepted and is treated as 0.
+          * @note The logging core must exist (see StartLogging()): the function calls LogManager::GetNextID() on it.
+          *
+          * @param OriginalId  The previous participant ID.
+          * @param OutNextId  A new ID derived from OriginalId.
+          * @return            True if a new ID was successfully generated; false if OriginalId is invalid
+          */
+     bool GetNextID(const FString& OriginalId, FString& OutNextId);
 
-    /**
-     * Loads and deserializes a JSON config file from the specified path.
-     * Retries up to 10 times with 100ms delays in case of transient read failures
-     * (e.g., file still being written by another process).
-     * The config file is expected to contain a JSON array with a single object element.
-     *
-     * @param FilePath  Full path to the JSON config file to read.
-     * @return          A shared pointer to the parsed JSON object, or nullptr on failure.
-     */
+        /**
+         * Loads and deserializes a JSON config file from the specified path.
+         * Retries up to 10 times with 100 ms delays if the file cannot be read (e.g. while it is still being
+         * written by the writer thread). The config file is expected to contain a JSON array whose first
+         * element is an object; only that first element is returned.
+         *
+         * @param FilePath  Full path to the JSON config file to read.
+         * @return          A shared pointer to the parsed JSON object, or nullptr on failure.
+         */
     TSharedPtr<FJsonObject> LoadConfigJson(const FString& FilePath);
 
-    /**
-     * Retrieves a typed value from a JSON object by field name.
-     * Supported types: FString, int32, uint32, int64, uint64, float.
-     * Returns false if the JSON object is invalid, the field does not exist,
-     * or the template type T is not one of the supported types.
-     *
-     * Template specialization is resolved at compile time via if constexpr.
-     * This function is defined in the header because Unreal Engine does not support
-     * template function definitions in .cpp files across module boundaries.
-     *
-     * @param JsonObject  The JSON object to query.
-     * @param FieldName   The name of the field to retrieve.
-     * @param OutValue    Output variable that receives the field value on success.
-     * @return            True if the field was found and successfully cast to T, false otherwise.
-     */
+        /**
+         * Retrieves a typed value from a JSON object by field name.
+         * Supported types: FString, int32, uint32, int64, uint64, float, double.
+         * Returns false if the JSON object is invalid, the field does not exist, or the template type T is not
+         * one of the supported types.
+         *
+         * The type is resolved at compile time via if constexpr. The function is defined in the header because a
+         * template definition must be visible to every translation unit that instantiates it.
+         *
+         * @note Numeric values are read through a double (FJsonValue::AsNumber()), so integers beyond 2^53
+         *       cannot be retrieved exactly. It is recommended to store values greater than 2^53 as strings. 
+         *
+         * @param JsonObject  The JSON object to query.
+         * @param FieldName   The name of the field to retrieve.
+         * @param OutValue    Output variable that receives the field value on success.
+         * @return            True if the field was found and converted to T, false otherwise.
+         */
     template<typename T>
     bool GetJsonField(const TSharedPtr<FJsonObject>& JsonObject, const FString& FieldName, T& OutValue)
     {
@@ -343,9 +390,15 @@ public:
             OutValue = (float)Value->AsNumber();
             return true;
         }
+        else if constexpr (std::is_same_v<T, double>)
+        {
+            OutValue = (double)Value->AsNumber();
+            return true;
+        }
         return false;
     }
 
     private:
-        TUniquePtr<LogManager> logManager; // Unique pointer to the LogManager instance, managing the logging operations
+        TUniquePtr<LogManager> logManager; ///< The logging core (buffers, queues and writer thread); created by StartLogging() and destroyed by StopLogging().
+        bool bLoggingActive = false;   ///< True between StartLogging() and the shutdown request.
 };

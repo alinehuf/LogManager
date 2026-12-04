@@ -1,0 +1,14 @@
+Additional Terms (GPL v3, Section 7)
+
+In accordance with Section 7 of the GNU General Public License v3, the
+following additional terms apply to this software:
+
+1. Attribution (Section 7(b)): Any modified or derived version of this
+   software must retain, in a visible manner, in the source code and in
+   the README or NOTICE file, the following notice:
+
+     "Based on LogManager by [Your Name], https://github.com/[you]/[repo]"
+
+2. Marking of modified versions (Section 7(c)): Modified versions must be
+   clearly marked as such and must not be misrepresented as being the
+   original version.

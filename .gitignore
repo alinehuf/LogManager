@@ -74,11 +74,8 @@ Plugins/**/Intermediate/*
 # Cache files for the editor to use
 DerivedDataCache/*
 
-# Re-include LogManager ThirdParty folder
-!Plugins/
-!Plugins/LogManager/
-!Plugins/LogManager/Source/
-!Plugins/LogManager/Source/ThirdParty/
-!Plugins/LogManager/Source/ThirdParty/LibLogManager/
-!Plugins/LogManager/Source/ThirdParty/LibLogManager/**
-/__PACKAGE
+# Packages
+__PACKAGE/*
+
+# Documentation that can be re-generated with "doxygen doxyfile.ini"
+Docs/*
